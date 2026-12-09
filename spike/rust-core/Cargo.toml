@@ -1,0 +1,18 @@
+[package]
+name = "loglyte-rs"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "loglyte_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py310"] }
+itoa = "1"
+ryu = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
