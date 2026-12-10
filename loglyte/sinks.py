@@ -800,10 +800,9 @@ class FileSink(BaseSink):
             if fcntl is not None:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             elif msvcrt is not None:  # pragma: no cover - Windows-only branch
-                lock_file.seek(0)
-                if lock_file.tell() == 0:
-                    lock_file.write("0")
-                    lock_file.flush()
+                # No placeholder byte: LockFile may lock past end-of-file. Writing
+                # one raced -- a second process could try to write it while the
+                # first already held the lock, and fail with PermissionError.
                 lock_file.seek(0)
                 msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
             try:
