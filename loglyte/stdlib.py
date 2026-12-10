@@ -95,6 +95,9 @@ class LoglyteHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
+            level = _level_name(record)
+            if not self.dispatcher.is_enabled(level):
+                return
             extra: dict[str, Any] = {
                 key: value for key, value in record.__dict__.items() if key not in _STANDARD_ATTRS
             }
@@ -106,13 +109,15 @@ class LoglyteHandler(logging.Handler):
                     extra["function"] = record.funcName
 
             if record.exc_info and record.exc_info[1] is not None:
-                extra.update(_exception_fields(record.exc_info[1]))
+                extra.update(
+                    _exception_fields(record.exc_info[1], record.exc_info[2], supplied_tb=True)
+                )
             elif record.exc_text:
                 extra["traceback"] = record.exc_text
             if record.stack_info:
                 extra["stack_info"] = record.stack_info
 
-            self.dispatcher.push(_level_name(record), record.getMessage(), record.name, extra)
+            self.dispatcher.push(level, record.getMessage(), record.name, extra)
         except Exception:
             # Honours logging.raiseExceptions, and never propagates into the caller.
             self.handleError(record)

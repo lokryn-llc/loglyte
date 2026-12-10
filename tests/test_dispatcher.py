@@ -113,7 +113,10 @@ def _saturate(d, count):
 
 
 def test_overflow_is_reported_rather_than_silent():
-    d = DispatcherSink(capacity=10, flush_threshold=10, flush_interval=0)
+    # The drop policies are opt-in since "block" became the default.
+    d = DispatcherSink(
+        capacity=10, flush_threshold=10, flush_interval=0, overflow_policy="drop_oldest"
+    )
     collector = ListSink(level="DEBUG")
     d.sinks = [collector]
 
@@ -126,7 +129,9 @@ def test_overflow_is_reported_rather_than_silent():
 
 
 def test_overflow_warning_is_emitted_once_not_repeatedly():
-    d = DispatcherSink(capacity=10, flush_threshold=10, flush_interval=0)
+    d = DispatcherSink(
+        capacity=10, flush_threshold=10, flush_interval=0, overflow_policy="drop_oldest"
+    )
     collector = ListSink(level="DEBUG")
     d.sinks = [collector]
 
@@ -163,6 +168,7 @@ def test_health_reports_overflow_and_sink_failure(dispatcher):
             raise RuntimeError("sink is on fire")
 
     dispatcher.sinks = [Exploding(level="INFO")]
+    dispatcher.overflow_policy = "drop_oldest"  # "block" would wait instead of dropping
     _saturate(dispatcher, 1001)
     dispatcher.flush()
 
@@ -386,4 +392,4 @@ def test_min_level_is_recomputed_when_sinks_change(dispatcher, level):
     dispatcher.sinks = [ListSink(level=level)]
     from loglyte.sinks import LEVEL_MAP
 
-    assert dispatcher._min_level == LEVEL_MAP[level]
+    assert dispatcher.min_level == LEVEL_MAP[level]

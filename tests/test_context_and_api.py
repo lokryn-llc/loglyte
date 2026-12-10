@@ -100,7 +100,12 @@ def test_bind_does_not_leak_across_threads():
         t = threading.Thread(target=worker)
         t.start()
         t.join()
-    assert seen["ctx"] == {}
+    import sys
+
+    expected = (
+        {"request_id": "main-thread"} if getattr(sys.flags, "thread_inherit_context", False) else {}
+    )
+    assert seen["ctx"] == expected
 
 
 async def test_bind_is_isolated_between_concurrent_tasks():
@@ -150,7 +155,7 @@ def test_a_filtered_record_does_not_read_the_bound_context(sink, monkeypatch):
     dispatcher.sinks = [ListSink(level="ERROR")]
 
     calls = []
-    monkeypatch.setattr(loglyte.core, "get_context", lambda: calls.append(1) or {})
+    monkeypatch.setattr(loglyte.core, "merge_context", lambda fields: calls.append(1) or fields)
 
     with bind(request_id="req_1"):
         ContextLogger("f").debug("filtered out")
