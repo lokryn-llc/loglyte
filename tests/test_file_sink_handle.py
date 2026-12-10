@@ -253,7 +253,9 @@ def test_a_log_truncated_in_place_is_appended_to_at_its_new_end(tmp_path):
     os.truncate(path, 0)
     sink.write_batch([record("after copytruncate")])
 
-    assert path.read_bytes() == b"[INFO] f: after copytruncate\n"
+    # Text mode writes the platform's line ending; NULs from a stale offset would
+    # still show up here.
+    assert path.read_bytes() == f"[INFO] f: after copytruncate{os.linesep}".encode()
     sink.close()
 
 
