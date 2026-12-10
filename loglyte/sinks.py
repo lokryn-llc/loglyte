@@ -531,18 +531,23 @@ def _open_for_append(path: str) -> Any:
     The handle is kept open between batches. On POSIX that never stops another
     process from rotating the file. Windows' ``open()`` omits FILE_SHARE_DELETE, so
     while we held the file, logrotate-style tools (and other processes' rotation)
-    failed with a sharing violation. Opening through CreateFileW with every share
-    flag restores the 1.x behaviour, where the file was only open during a write.
+    failed with a sharing violation. On Windows the file is opened through
+    CreateFileW with every share flag, restoring the 1.x behaviour, where the file
+    was only open during a write.
     """
-    if os.name != "nt":
-        return open(path, "a", encoding="utf-8")  # noqa: SIM115 - kept open
-    import ctypes  # pragma: no cover - Windows-only branch
-    from ctypes import wintypes  # pragma: no cover
+    opener = _share_delete_opener if os.name == "nt" else None
+    return open(path, "a", encoding="utf-8", opener=opener)  # noqa: SIM115 - kept open
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # pragma: no cover
-    create = kernel32.CreateFileW  # pragma: no cover
-    create.restype = wintypes.HANDLE  # pragma: no cover
-    create.argtypes = (  # pragma: no cover
+
+def _share_delete_opener(path: str, flags: int) -> int:  # pragma: no cover - Windows only
+    """``open(opener=...)`` hook: an append-only descriptor others may rename or delete."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = (
         wintypes.LPCWSTR,
         wintypes.DWORD,
         wintypes.DWORD,
@@ -554,7 +559,7 @@ def _open_for_append(path: str) -> Any:
     file_append_data, file_read_attributes, synchronize = 0x0004, 0x0080, 0x00100000
     share_all = 0x1 | 0x2 | 0x4  # FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
     open_always, file_attribute_normal = 4, 0x80
-    handle = create(  # pragma: no cover
+    handle = create(
         os.fspath(path),
         file_append_data | file_read_attributes | synchronize,
         share_all,
@@ -563,16 +568,15 @@ def _open_for_append(path: str) -> Any:
         file_attribute_normal,
         None,
     )
-    if handle is None or handle == wintypes.HANDLE(-1).value:  # pragma: no cover
+    if handle is None or handle == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
-    try:  # pragma: no cover
+    try:
         # O_BINARY: Python's text layer already translates newlines; the C runtime
         # must not do it a second time.
-        fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_APPEND | os.O_BINARY)
-    except BaseException:  # pragma: no cover
+        return msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_APPEND | os.O_BINARY)
+    except BaseException:
         kernel32.CloseHandle(wintypes.HANDLE(handle))
         raise
-    return open(fd, "a", encoding="utf-8")  # pragma: no cover  # noqa: SIM115
 
 
 class FileSink(BaseSink):
