@@ -1369,9 +1369,14 @@ class DispatcherSink:
             if accepted is None:
                 return
             pending = accepted
-        if (
-            pending >= self.flush_threshold or levelno >= self._urgent_value
-        ) and not self._flush_requested:
+        if not self._flush_requested and (
+            pending >= self.flush_threshold
+            # Urgency only wakes a background writer. With flush_interval = 0 there
+            # is none, and writing a batch inline for every ERROR made an ERROR-heavy
+            # producer about 65% slower; those records wait for the threshold,
+            # flush() or exit, as in 1.x.
+            or (levelno >= self._urgent_value and self.flush_interval > 0)
+        ):
             # A drain already requested covers this record too: it was appended
             # before the worker clears the flag, and the worker drains after that.
             self._request_flush()

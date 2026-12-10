@@ -365,6 +365,22 @@ def test_urgent_level_none_turns_early_flushing_off(lab):
     )
 
 
+def test_without_a_writer_thread_urgent_records_are_batched(lab):
+    """flush_interval = 0 means no writer thread. Writing a batch on the caller for
+    every ERROR made an ERROR-heavy producer ~65% slower (1,648 vs 1,002 ns/record
+    at a 10% ERROR mix), so urgency applies only when a writer can be woken."""
+    d = lab.dispatcher(capacity=1000, flush_threshold=1_000_000, flush_interval=0)
+    assert d.urgent_level == "ERROR"
+    collector = RecordingSink()
+    d.sinks = [collector]
+
+    d.push("ERROR", "payment failed", "payments")
+    assert collector.messages == [], "an ERROR was written inline with no writer thread"
+
+    d.flush()
+    assert "payment failed" in collector.messages
+
+
 def test_an_urgent_record_is_delivered_without_waiting_for_the_timer(lab):
     """An ERROR sat in the buffer for up to flush_interval (measured: 501 ms) and
     was lost outright if the process was killed. urgent_level wakes the worker."""

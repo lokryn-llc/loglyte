@@ -54,8 +54,10 @@ sink or sink filter must check the record shape.
   producers were slowed to sink speed by the inline flush, so the buffer rarely filled.
 - **New `urgent_level`, default `"ERROR"`**: a record at or above it wakes the writer
   immediately instead of waiting up to `flush_interval` (measured: up to 501 ms). It
-  never bypasses the queue, so it cannot overtake earlier records. Set `urgent_level =
-  false` (TOML) or `configure(urgent_level=False)` to batch every level.
+  never bypasses the queue, so it cannot overtake earlier records. With
+  `flush_interval = 0` there is no writer to wake, so urgent records are batched like
+  the rest. Set `urgent_level = false` (TOML) or `configure(urgent_level=False)` to
+  batch every level.
 - **`flush()` hands the work to the writer and waits** until everything logged before
   the call is written. It no longer writes alongside the worker. `shutdown()` has the
   writer write the final batch, so its `timeout` bounds that write too.

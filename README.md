@@ -170,7 +170,8 @@ its handle after that idle period, checked by the periodic writer. This also let
 pending gzip archives be compressed when the last writer becomes idle.
 
 With `flush_interval = 0` there is no background thread: the logging call that reaches
-`flush_threshold` (or logs an urgent record) writes the batch itself. That suits short
+`flush_threshold` writes the batch itself. Urgent records only wake a writer thread, so
+without one they wait for the threshold, `flush()` or exit, as in 1.x. That suits short
 CLI scripts. It can also suit a CPU-bound batch job that does little besides logging:
 under the GIL a background writer competes with such a producer for the interpreter,
 so its occasional worst-case call can be slower, though the typical call is faster.
