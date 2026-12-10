@@ -55,6 +55,7 @@ def _sink_from_toml(spec: dict[str, Any], index: int) -> BaseSink:
         retention_count=spec.get("retention_count", 5),
         process_safe=spec.get("process_safe", False),
         compression=spec.get("compression"),
+        idle_timeout=spec.get("idle_timeout"),
     )
 
 
@@ -91,6 +92,9 @@ def load_config(path: str | Path) -> Path:
         failure_policy=_value(section, "failure_policy"),
         retry_attempts=_value(section, "retry_attempts"),
         retry_backoff=_value(section, "retry_backoff"),
+        block_timeout=_value(section, "block_timeout"),
+        # TOML has no null: ``urgent_level = false`` turns urgency off.
+        urgent_level=_value(section, "urgent_level"),
     )
     if _value(section, "capture_warnings", False):
         import logging
@@ -108,8 +112,8 @@ def load_config(path: str | Path) -> Path:
 def autoload() -> Path | None:
     """Load ``$LOGLYTE_CONFIG`` or ``./loglyte.toml`` once during import.
 
-    Absence is normal and leaves the small stderr/stdout-free default untouched;
-    a path explicitly supplied through the environment is treated as required.
+    Absence is normal and leaves the default in place: ``INFO`` and above, as text, on
+    stdout. A path explicitly supplied through the environment is treated as required.
     """
     configured = os.environ.get(_CONFIG_ENV)
     if configured:

@@ -6,8 +6,8 @@ from functools import cache
 from types import TracebackType
 from typing import Any
 
-from loglyte.context import get_context
-from loglyte.sinks import SINK
+from loglyte.context import merge_context
+from loglyte.sinks import LEVEL_MAP, SINK
 
 #: What ``exc_info=`` accepts, mirroring the stdlib convention:
 #: ``True`` (use the exception being handled), an exception instance, or a
@@ -15,6 +15,15 @@ from loglyte.sinks import SINK
 ExcInfo = (
     bool | BaseException | tuple[type[BaseException], BaseException, TracebackType | None] | None
 )
+
+# Numeric levels for the level methods' first check. A discarded call must cost as
+# little as possible, so each method compares one number with ``SINK.min_level``
+# before calling ``_push``: no merging of fields, no context copy, no frame capture.
+_DEBUG = LEVEL_MAP["DEBUG"]
+_INFO = LEVEL_MAP["INFO"]
+_WARNING = LEVEL_MAP["WARNING"]
+_ERROR = LEVEL_MAP["ERROR"]
+_CRITICAL = LEVEL_MAP["CRITICAL"]
 
 
 def _resolve_exc_info(exc_info: ExcInfo) -> BaseException | None:
@@ -30,7 +39,9 @@ def _resolve_exc_info(exc_info: ExcInfo) -> BaseException | None:
     return None
 
 
-def _exception_fields(exc: BaseException) -> dict[str, str]:
+def _exception_fields(
+    exc: BaseException, tb: TracebackType | None = None, *, supplied_tb: bool = False
+) -> dict[str, str]:
     """Describe ``exc``, including its traceback.
 
     Formatted eagerly: deferring it would mean holding the traceback -- and so
@@ -39,7 +50,9 @@ def _exception_fields(exc: BaseException) -> dict[str, str]:
     return {
         "exception_type": type(exc).__name__,
         "exception_detail": str(exc),
-        "traceback": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+        "traceback": "".join(
+            traceback.format_exception(type(exc), exc, tb if supplied_tb else exc.__traceback__)
+        ),
     }
 
 
@@ -71,26 +84,37 @@ class ContextLogger:
         if exc_info:
             exc = _resolve_exc_info(exc_info)
             if exc is not None:
-                extra.update(_exception_fields(exc))
-        bound = get_context()
-        if bound:
-            extra = {**bound, **extra}
+                if isinstance(exc_info, tuple):
+                    extra.update(_exception_fields(exc, exc_info[2], supplied_tb=True))
+                else:
+                    extra.update(_exception_fields(exc))
+        extra = merge_context(extra)
         SINK.push(level, msg, self._func_name, extra)
 
     def debug(self, msg: str, /, *, exc_info: ExcInfo = None, **extra: Any) -> None:
+        if SINK.min_level > _DEBUG:
+            return
         self._push("DEBUG", msg, extra, exc_info)
 
     def info(self, msg: str, /, *, exc_info: ExcInfo = None, **extra: Any) -> None:
+        if SINK.min_level > _INFO:
+            return
         self._push("INFO", msg, extra, exc_info)
 
     def warning(self, msg: str, /, *, exc_info: ExcInfo = None, **extra: Any) -> None:
+        if SINK.min_level > _WARNING:
+            return
         self._push("WARNING", msg, extra, exc_info)
 
     def error(self, msg: str, /, *, exc_info: ExcInfo = None, **extra: Any) -> None:
+        if SINK.min_level > _ERROR:
+            return
         self._push("ERROR", msg, extra, exc_info)
 
     def exception(self, msg: str, /, *, exc_info: ExcInfo = True, **extra: Any) -> None:
         """Log at ERROR with the exception currently being handled attached."""
+        if SINK.min_level > _ERROR:
+            return
         self._push("ERROR", msg, extra, exc_info)
 
     def critical(
@@ -102,6 +126,8 @@ class ContextLogger:
         exc_info: ExcInfo = None,
         **extra: Any,
     ) -> None:
+        if SINK.min_level > _CRITICAL:
+            return
         self._push("CRITICAL", msg, extra, exception if exception is not None else exc_info)
 
     def is_enabled_for(self, level: str) -> bool:
@@ -154,8 +180,7 @@ class LocationLogger(ContextLogger):
     __slots__ = ("_stacklevel", "_stack_info")
 
     def __init__(self, func_name: str, *, stacklevel: int, stack_info: bool):
-        if isinstance(stacklevel, bool) or not isinstance(stacklevel, int) or stacklevel < 1:
-            raise ValueError(f"stacklevel must be a positive integer, got {stacklevel!r}")
+        _validate_stacklevel(stacklevel)
         super().__init__(func_name)
         self._stacklevel = stacklevel
         self._stack_info = stack_info
@@ -163,20 +188,7 @@ class LocationLogger(ContextLogger):
     def _push(self, level: str, msg: str, extra: dict[str, Any], exc_info: ExcInfo = None) -> None:
         if not SINK.is_enabled(level):
             return
-        try:
-            frame = sys._getframe(1 + self._stacklevel)
-            location = {
-                "file": frame.f_code.co_filename,
-                "line": frame.f_lineno,
-                "function": frame.f_code.co_name,
-            }
-            if self._stack_info:
-                location["stack_info"] = "".join(traceback.format_stack(frame))
-            extra = {**extra, **location}
-        except ValueError:
-            # A shallow stack should not make a log call fail. Location is simply
-            # unavailable in this unusual case.
-            pass
+        extra = {**extra, **_location_fields(self._stacklevel, self._stack_info)}
         super()._push(level, msg, extra, exc_info)
 
     def bind(self, **fields: Any) -> BoundLocationLogger:
@@ -201,8 +213,7 @@ class BoundLocationLogger(ContextLogger):
         stacklevel: int,
         stack_info: bool,
     ):
-        if isinstance(stacklevel, bool) or not isinstance(stacklevel, int) or stacklevel < 1:
-            raise ValueError(f"stacklevel must be a positive integer, got {stacklevel!r}")
+        _validate_stacklevel(stacklevel)
         ContextLogger.__init__(self, func_name)
         self._bound = dict(fields)
         self._stacklevel = stacklevel
@@ -232,6 +243,11 @@ def get_logger(name: str) -> ContextLogger:
     if not isinstance(name, str) or not name:
         raise ValueError("logger name must be a non-empty string")
     return _get_logger(name)
+
+
+def _validate_stacklevel(stacklevel: int) -> None:
+    if isinstance(stacklevel, bool) or not isinstance(stacklevel, int) or stacklevel < 1:
+        raise ValueError(f"stacklevel must be a positive integer, got {stacklevel!r}")
 
 
 def _location_fields(stacklevel: int, include_stack: bool) -> dict[str, Any]:

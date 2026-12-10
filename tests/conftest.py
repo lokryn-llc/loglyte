@@ -42,6 +42,39 @@ def sink(monkeypatch):
         d.stop(flush=False)
 
 
+@pytest.fixture
+def lab():
+    """Build dispatchers and gated sinks that are always released and stopped.
+
+    Concurrency tests can leave a producer parked on a full buffer or a worker
+    parked inside a sink. Everything built here is torn down in reverse, so one
+    failing test cannot leak a blocked thread into the next one.
+    """
+
+    class Lab:
+        def __init__(self):
+            self.dispatchers = []
+            self.gates = []
+
+        def dispatcher(self, **kwargs):
+            d = DispatcherSink(**kwargs)
+            self.dispatchers.append(d)
+            return d
+
+        def gate(self, sink):
+            self.gates.append(sink)
+            return sink
+
+    built = Lab()
+    try:
+        yield built
+    finally:
+        for gate in built.gates:
+            gate.release()
+        for dispatcher in built.dispatchers:
+            dispatcher.stop(flush=False, timeout=2)
+
+
 @pytest.fixture(autouse=True)
 def _keep_global_sink_quiet():
     """Stop the real SINK from emitting anything a test happened to leak into it."""
